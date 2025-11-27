@@ -5,11 +5,13 @@ import { useNavigate } from 'react-router-dom';
 import moment from 'moment';
 
 const QRScanner = () => {
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(true); // Auto-start scanning
   const [doctor, setDoctor] = useState(null);
   const [availableDates, setAvailableDates] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [bookedAppointment, setBookedAppointment] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -48,35 +50,70 @@ const QRScanner = () => {
       }
 
       // Fetch doctor details
-      const response = await axios.get(`/doctors/${qrData.doctorId}`);
-      setDoctor(response.data);
+      const doctorResponse = await axios.get(`/doctors/${qrData.doctorId}`);
+      const doctorData = doctorResponse.data;
+      setDoctor(doctorData);
       
-      // Calculate next available dates
-      const dates = [];
-      for (let i = 0; i < 7; i++) {
-        const date = moment().add(i, 'days');
-        const dayOfWeek = date.day();
-        
-        // Check if doctor has availability on this day
-        const hasAvailability = response.data.availability?.some(
-          a => a.dayOfWeek === dayOfWeek
-        );
-        
-        if (hasAvailability) {
-          dates.push({
-            date: date.format('YYYY-MM-DD'),
-            dayName: date.format('dddd, MMMM D, YYYY')
-          });
-        }
-      }
+      // Automatically find and book the nearest available slot
+      await autoBookNearestSlot(doctorData);
       
-      setAvailableDates(dates);
       setScanning(false); // Stop scanning after successful scan
     } catch (err) {
       console.error('QR scan error:', err);
       setError('Failed to load doctor information. Please try again.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const autoBookNearestSlot = async (doctorData) => {
+    try {
+      // Search for available slots in the next 7 days
+      for (let i = 0; i < 7; i++) {
+        const date = moment().add(i, 'days').format('YYYY-MM-DD');
+        
+        // Fetch available slots for this date
+        const slotsResponse = await axios.get(
+          `/doctors/${doctorData._id}/availability?date=${date}`
+        );
+        
+        const slots = slotsResponse.data.slots || [];
+        
+        // Find first available slot
+        const availableSlot = slots.find(slot => 
+          slot.available && slot.status === 'free'
+        );
+        
+        if (availableSlot) {
+          // Book this slot automatically
+          const token = localStorage.getItem('token');
+          const bookingResponse = await axios.post(
+            '/appointments',
+            {
+              doctorId: doctorData._id,
+              slotStart: availableSlot.start,
+              slotEnd: availableSlot.end,
+              notes: 'Booked via QR code scan - Nearest available slot'
+            },
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          
+          setBookedAppointment({
+            doctor: doctorData,
+            date: moment(availableSlot.start).format('MMMM D, YYYY'),
+            time: moment(availableSlot.start).format('h:mm A'),
+            endTime: moment(availableSlot.end).format('h:mm A')
+          });
+          setBookingSuccess(true);
+          return; // Stop searching after booking
+        }
+      }
+      
+      // No available slots found
+      setError('No available slots in the next 7 days. Please contact the doctor directly.');
+    } catch (err) {
+      console.error('Auto-booking error:', err);
+      setError(err.response?.data?.message || 'Failed to book appointment automatically. Please try manual booking.');
     }
   };
 
@@ -94,56 +131,79 @@ const QRScanner = () => {
     setDoctor(null);
     setAvailableDates([]);
     setError('');
+    setBookingSuccess(false);
+    setBookedAppointment(null);
   };
 
-  if (!scanning && !doctor) {
+  // Show booking success screen
+  if (bookingSuccess && bookedAppointment) {
     return (
-      <div className="max-w-2xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10">
-        <h2 className="text-2xl font-bold text-center text-blue-600 mb-6">
-          Scan Doctor QR Code
-        </h2>
-        
-        <div className="text-center mb-8">
+      <div className="max-w-2xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10 pb-24">
+        <div className="text-center">
           <div className="mb-6">
-            <svg
-              className="mx-auto h-32 w-32 text-blue-600"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"
-              />
-            </svg>
-          </div>
-          
-          <p className="text-gray-600 mb-6">
-            Scan a doctor's QR code to view their information and available appointment slots
-          </p>
-          
-          <button
-            onClick={handleStartScanning}
-            className="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
-          >
-            Start Scanning
-          </button>
-        </div>
-
-        <div className="bg-blue-50 border-l-4 border-blue-400 p-4 mt-8">
-          <div className="flex">
-            <div className="flex-shrink-0">
-              <svg className="h-5 w-5 text-blue-400" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
+            <div className="mx-auto flex items-center justify-center h-16 w-16 rounded-full bg-green-100">
+              <svg className="h-10 w-10 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
               </svg>
             </div>
-            <div className="ml-3">
-              <p className="text-sm text-blue-700">
-                <strong>How it works:</strong> Point your camera at the doctor's QR code displayed at their clinic or office. You'll instantly see their details, specialty, and available appointment dates.
-              </p>
+          </div>
+          
+          <h2 className="text-2xl font-bold text-gray-800 mb-2">
+            ✅ Appointment Booked Successfully!
+          </h2>
+          <p className="text-gray-600 mb-6">
+            Your nearest available appointment has been automatically scheduled
+          </p>
+
+          <div className="bg-gradient-to-r from-blue-50 to-green-50 border border-blue-200 rounded-lg p-6 mb-6">
+            <h3 className="text-lg font-semibold text-gray-800 mb-4">Appointment Details</h3>
+            
+            <div className="space-y-3 text-left">
+              <div className="flex justify-between">
+                <span className="text-gray-600">Doctor:</span>
+                <span className="font-semibold text-gray-800">{bookedAppointment.doctor.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-600">Specialty:</span>
+                <span className="font-semibold text-gray-800">{bookedAppointment.doctor.specialty}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-600">Clinic:</span>
+                <span className="font-semibold text-gray-800">{bookedAppointment.doctor.clinic_name}</span>
+              </div>
+              <div className="flex justify-between border-t pt-3">
+                <span className="text-gray-600">Date:</span>
+                <span className="font-semibold text-blue-600">{bookedAppointment.date}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-600">Time:</span>
+                <span className="font-semibold text-blue-600">
+                  {bookedAppointment.time} - {bookedAppointment.endTime}
+                </span>
+              </div>
             </div>
+          </div>
+
+          <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-6 text-left">
+            <p className="text-sm text-yellow-700">
+              <strong>Note:</strong> This is the nearest available time slot automatically booked for you. 
+              You can view or cancel this appointment from "My Appointments".
+            </p>
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              onClick={() => navigate('/appointments')}
+              className="flex-1 bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 font-medium"
+            >
+              View My Appointments
+            </button>
+            <button
+              onClick={handleStartScanning}
+              className="flex-1 bg-gray-500 text-white px-6 py-3 rounded-lg hover:bg-gray-600 font-medium"
+            >
+              Scan Another QR
+            </button>
           </div>
         </div>
       </div>
@@ -152,9 +212,9 @@ const QRScanner = () => {
 
   if (scanning) {
     return (
-      <div className="max-w-2xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10">
+      <div className="max-w-2xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10 pb-24">
         <h2 className="text-2xl font-bold text-center text-blue-600 mb-6">
-          Scanning QR Code...
+          Scan Doctor QR Code
         </h2>
 
         {error && (
@@ -166,18 +226,24 @@ const QRScanner = () => {
         {loading && (
           <div className="text-center mb-4">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
-            <p className="mt-2 text-gray-600">Loading doctor information...</p>
+            <p className="mt-2 text-gray-600">Loading doctor information and booking nearest appointment...</p>
           </div>
         )}
+
+        <div className="bg-blue-50 border-l-4 border-blue-400 p-4 mb-4">
+          <p className="text-sm text-blue-700">
+            📷 Point your camera at the doctor's QR code to automatically book the nearest available appointment
+          </p>
+        </div>
 
         <div id="qr-reader" className="mb-6"></div>
 
         <div className="text-center">
           <button
-            onClick={() => setScanning(false)}
-            className="text-gray-600 hover:text-gray-800 underline"
+            onClick={() => { setScanning(false); navigate('/doctors'); }}
+            className="bg-gray-500 text-white px-6 py-2 rounded-lg hover:bg-gray-600"
           >
-            Cancel Scanning
+            Cancel & Go to Doctors List
           </button>
         </div>
       </div>
@@ -186,7 +252,7 @@ const QRScanner = () => {
 
   if (doctor) {
     return (
-      <div className="max-w-4xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10">
+      <div className="max-w-4xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10 pb-24">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-2xl font-bold text-blue-600">
             Doctor Information

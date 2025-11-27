@@ -1,9 +1,9 @@
 const express = require('express');
-const mongoose = require('mongoose');
 const cors = require('cors');
 const http = require('http');
 const socketIo = require('socket.io');
 require('dotenv').config();
+const { initializeFirebase } = require('./config/firebase');
 
 const authRoutes = require('./routes/auth');
 const doctorRoutes = require('./routes/doctor');
@@ -40,8 +40,16 @@ app.use('/api/appointments', appointmentRoutes);
 // Profile endpoint
 app.get('/api/auth/profile', require('./middleware/auth').verifyToken, async (req, res) => {
   try {
-    const User = require('./models/User');
-    const user = await User.findById(req.user.id).select('-password');
+    const { FirestoreHelper, COLLECTIONS } = require('./models/firestore/collections');
+    const userHelper = new FirestoreHelper(COLLECTIONS.USERS);
+    const user = await userHelper.findById(req.user.id);
+    
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    
+    // Remove password from response
+    delete user.password;
     res.json({ user });
   } catch (error) {
     console.error('Profile error:', error);
@@ -75,20 +83,19 @@ io.on('connection', (socket) => {
   });
 });
 
-// Connect to MongoDB
-mongoose.connect(process.env.MONGODB_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-})
-.then(() => {
-  console.log('Connected to MongoDB');
-  server.listen(PORT, () => {
+// Initialize Firebase
+try {
+  initializeFirebase();
+  console.log('Firebase initialized successfully');
+  
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
     console.log(`Socket.io enabled for real-time updates`);
+    console.log(`Using Firebase Firestore for database`);
   });
-})
-.catch((error) => {
-  console.error('MongoDB connection error:', error);
-});
+} catch (error) {
+  console.error('Firebase initialization error:', error);
+  process.exit(1);
+}
 
 module.exports = { app, server, io };

@@ -1,5 +1,4 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 
 // Verify JWT token
 const verifyToken = (req, res, next) => {

@@ -1,8 +1,8 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
-const Doctor = require('../models/Doctor');
-const Patient = require('../models/Patient');
+const User = require('../models/firestore/User');
+const Doctor = require('../models/firestore/Doctor');
+const Patient = require('../models/firestore/Patient');
 
 const router = express.Router();
 
@@ -10,7 +10,7 @@ const router = express.Router();
 const generateToken = (user) => {
   return jwt.sign(
     { 
-      id: user._id, 
+      id: user.id, 
       email: user.email, 
       role: user.role,
       associated_id: user.associated_id,
@@ -27,31 +27,31 @@ router.post('/register', async (req, res) => {
     const { name, email, password, role, ...roleData } = req.body;
 
     // Check if user already exists in User collection
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findByEmail(email);
     if (existingUser) {
       return res.status(400).json({ message: 'Email already registered. Please use a different email or login.' });
     }
 
     // Check if email already exists in Doctor or Patient collection
     if (role === 'doctor') {
-      const existingDoctor = await Doctor.findOne({ email });
+      const existingDoctor = await Doctor.findByEmail(email);
       if (existingDoctor) {
         return res.status(400).json({ message: 'This email is already registered as a doctor. Please login or use a different email.' });
       }
     } else if (role === 'patient') {
-      const existingPatient = await Patient.findOne({ email });
+      const existingPatient = await Patient.findByEmail(email);
       if (existingPatient) {
         return res.status(400).json({ message: 'This email is already registered as a patient. Please login or use a different email.' });
       }
     }
 
-    // Create user
-    const user = new User({ name, email, password, role });
+    let associated_id = null;
+    let associated_model = null;
     
     // Handle role-specific data with automatic database addition
     if (role === 'doctor') {
       // Create comprehensive doctor profile
-      const doctor = new Doctor({
+      const doctorData = {
         name,
         email,
         phone: roleData.phone,
@@ -65,17 +65,22 @@ router.post('/register', async (req, res) => {
         available_time_end: roleData.available_time_end || '17:00',
         bio: roleData.bio || 'Experienced medical professional',
         languages: roleData.languages || ['English', 'Hindi'],
-        verification_status: 'pending' // New doctors start as pending verification
-      });
+        verification_status: 'pending', // New doctors start as pending verification
+        availability: [],
+        exceptions: [],
+        maxDailyAppointments: 20,
+        usesOnlineBooking: true,
+        cancellationWindowHours: 24
+      };
       
-      const savedDoctor = await doctor.save();
-      user.associated_id = savedDoctor._id;
-      user.associated_model = 'Doctor';
+      const savedDoctor = await Doctor.create(doctorData);
+      associated_id = savedDoctor.id;
+      associated_model = 'Doctor';
       
-      console.log(`✅ New doctor registered: ${name} (${savedDoctor.specialty}) - ID: ${savedDoctor._id}`);
+      console.log(`✅ New doctor registered: ${name} (${savedDoctor.specialty}) - ID: ${savedDoctor.id}`);
     } else if (role === 'patient') {
       // Create patient profile with additional details
-      const patient = new Patient({
+      const patientData = {
         name,
         email,
         phone: roleData.phone,
@@ -84,23 +89,31 @@ router.post('/register', async (req, res) => {
         address: roleData.address,
         blood_group: roleData.blood_group,
         emergency_contact: roleData.emergency_contact
-      });
+      };
       
-      const savedPatient = await patient.save();
-      user.associated_id = savedPatient._id;
-      user.associated_model = 'Patient';
+      const savedPatient = await Patient.create(patientData);
+      associated_id = savedPatient.id;
+      associated_model = 'Patient';
       
-      console.log(`✅ New patient registered: ${name} - ID: ${savedPatient._id}`);
+      console.log(`✅ New patient registered: ${name} - ID: ${savedPatient.id}`);
     }
     
-    await user.save();
+    // Create user
+    const user = await User.create({ 
+      name, 
+      email, 
+      password, 
+      role,
+      associated_id,
+      associated_model
+    });
     
     const token = generateToken(user);
     
     res.status(201).json({
       token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         email: user.email,
         role: user.role,
@@ -112,13 +125,6 @@ router.post('/register', async (req, res) => {
     });
   } catch (error) {
     console.error('Registration error:', error);
-    
-    // Handle MongoDB duplicate key error
-    if (error.code === 11000) {
-      return res.status(400).json({ 
-        message: 'This email is already registered. Please use a different email or login.' 
-      });
-    }
     
     res.status(500).json({ 
       message: 'Registration failed. Please try again.', 
@@ -133,13 +139,13 @@ router.post('/login', async (req, res) => {
     const { email, password } = req.body;
 
     // Find user
-    const user = await User.findOne({ email });
+    const user = await User.findByEmail(email);
     if (!user) {
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 
     // Check password
-    const isMatch = await user.comparePassword(password);
+    const isMatch = await User.comparePassword(password, user.password);
     if (!isMatch) {
       return res.status(400).json({ message: 'Invalid credentials' });
     }
@@ -149,7 +155,7 @@ router.post('/login', async (req, res) => {
     res.json({
       token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         email: user.email,
         role: user.role,
@@ -176,15 +182,18 @@ router.get('/profile', async (req, res) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
     // Get user
-    const user = await User.findById(decoded.id).select('-password');
+    const user = await User.findById(decoded.id);
     
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
+    // Remove password from response
+    delete user.password;
+
     res.json({
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         email: user.email,
         role: user.role,

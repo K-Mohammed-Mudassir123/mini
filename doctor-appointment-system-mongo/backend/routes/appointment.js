@@ -1,9 +1,9 @@
 const express = require('express');
 const moment = require('moment');
-const Doctor = require('../models/Doctor');
-const Patient = require('../models/Patient');
-const Appointment = require('../models/Appointment');
-const Audit = require('../models/Audit');
+const Doctor = require('../models/firestore/Doctor');
+const Patient = require('../models/firestore/Patient');
+const Appointment = require('../models/firestore/Appointment');
+const Audit = require('../models/firestore/Audit');
 const { verifyToken, authorize } = require('../middleware/auth');
 const { hasOverlap, isSlotWithinAvailability, countAppointmentsOnDate } = require('../utils/slotGenerator');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
@@ -87,23 +87,28 @@ router.post('/', verifyToken, authorize(['patient']), async (req, res) => {
     
     // Check for overlapping appointments for this doctor
     const dateStr = moment(slotStartDate).format('YYYY-MM-DD');
-    const doctorAppointments = await Appointment.find({
-      doctor_id: doctorId,
-      status: { $in: ['pending', 'confirmed'] },
-      slotStart: {
-        $gte: new Date(`${dateStr}T00:00:00.000Z`),
-        $lt: new Date(`${dateStr}T23:59:59.999Z`)
-      }
-    });
+    const startOfDay = new Date(`${dateStr}T00:00:00.000Z`).toISOString();
+    const endOfDay = new Date(`${dateStr}T23:59:59.999Z`).toISOString();
     
-    if (hasOverlap(slotStartDate, slotEndDate, doctorAppointments)) {
+    const doctorAppointments = await Appointment.findByDoctorAndDateRange(
+      doctorId, 
+      startOfDay, 
+      endOfDay
+    );
+    
+    // Filter only active appointments
+    const activeAppointments = doctorAppointments.filter(apt => 
+      apt.status === 'pending' || apt.status === 'confirmed'
+    );
+    
+    if (hasOverlap(slotStartDate, slotEndDate, activeAppointments)) {
       return res.status(409).json({ 
         message: 'This slot is already booked. Please select another time.' 
       });
     }
     
     // Check max daily appointments limit
-    const dailyCount = countAppointmentsOnDate(doctorAppointments, dateStr);
+    const dailyCount = countAppointmentsOnDate(activeAppointments, dateStr);
     if (dailyCount >= doctor.maxDailyAppointments) {
       return res.status(409).json({ 
         message: 'Doctor has reached maximum appointments for this day' 
@@ -111,38 +116,40 @@ router.post('/', verifyToken, authorize(['patient']), async (req, res) => {
     }
     
     // Check for patient's overlapping appointments
-    const patientAppointments = await Appointment.find({
-      patient_id: patient._id,
-      status: { $in: ['pending', 'confirmed'] },
-      slotStart: {
-        $gte: slotStartDate,
-        $lte: slotEndDate
-      }
+    const patientAppointments = await Appointment.findByPatientId(patient.id);
+    const patientActiveApts = patientAppointments.filter(apt => {
+      const aptStart = new Date(apt.slotStart);
+      const aptEnd = new Date(apt.slotEnd);
+      return (apt.status === 'pending' || apt.status === 'confirmed') &&
+             aptStart >= slotStartDate && aptEnd <= slotEndDate;
     });
     
-    if (patientAppointments.length > 0) {
+    if (patientActiveApts.length > 0) {
       return res.status(409).json({ 
         message: 'You already have an appointment at this time' 
       });
     }
     
     // Create appointment
-    const appointment = new Appointment({
+    const appointmentData = {
       doctor_id: doctorId,
-      patient_id: patient._id,
-      slotStart: slotStartDate,
-      slotEnd: slotEndDate,
+      patient_id: patient.id,
+      slotStart: slotStartDate.toISOString(),
+      slotEnd: slotEndDate.toISOString(),
       status: 'confirmed', // Auto-confirm for verified doctors
       notes,
-      date: slotStartDate // Backward compatibility
-    });
+      date: slotStartDate.toISOString(), // Backward compatibility
+      cancelledBy: null,
+      cancellationReason: null,
+      cancellationDate: null
+    };
     
-    await appointment.save();
+    const appointment = await Appointment.create(appointmentData);
     
     // Audit log
     await Audit.create({
       entity: 'appointment',
-      entity_id: appointment._id,
+      entity_id: appointment.id,
       action: 'created',
       by: req.user.id,
       notes: `Appointment booked for ${moment(slotStartDate).format('YYYY-MM-DD HH:mm')}`
@@ -151,30 +158,26 @@ router.post('/', verifyToken, authorize(['patient']), async (req, res) => {
     // Emit real-time update
     if (req.app.io) {
       req.app.io.to(`doctor:${doctorId}`).emit('new_booking', {
-        appointmentId: appointment._id,
+        appointmentId: appointment.id,
         patientName: patient.name,
         slotStart,
         slotEnd
       });
     }
     
-    // Populate for response
-    await appointment.populate('doctor_id', 'name specialty clinic_name');
-    await appointment.populate('patient_id', 'name email phone');
-    
     res.status(201).json({
       message: 'Appointment booked successfully',
-      appointmentId: appointment._id,
+      appointmentId: appointment.id,
       status: appointment.status,
       appointment: {
-        id: appointment._id,
+        id: appointment.id,
         doctor: {
-          name: appointment.doctor_id.name,
-          specialty: appointment.doctor_id.specialty,
-          clinic: appointment.doctor_id.clinic_name
+          name: doctor.name,
+          specialty: doctor.specialty,
+          clinic: doctor.clinic_name
         },
         patient: {
-          name: appointment.patient_id.name
+          name: patient.name
         },
         slotStart: appointment.slotStart,
         slotEnd: appointment.slotEnd,
@@ -196,12 +199,18 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     const { id } = req.params;
     const { reason } = req.body;
     
-    const appointment = await Appointment.findById(id)
-      .populate('doctor_id', 'name cancellationWindowHours')
-      .populate('patient_id', 'name');
+    const appointment = await Appointment.findById(id);
     
     if (!appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
+    }
+    
+    // Get doctor and patient info
+    const doctor = await Doctor.findById(appointment.doctor_id);
+    const patient = await Patient.findById(appointment.patient_id);
+    
+    if (!doctor || !patient) {
+      return res.status(404).json({ message: 'Doctor or patient not found' });
     }
     
     // Check if already cancelled or completed
@@ -216,8 +225,8 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     // Authorization check
     const userRole = req.user.role;
     const userId = req.user.associated_id?.toString();
-    const doctorId = appointment.doctor_id._id.toString();
-    const patientId = appointment.patient_id._id.toString();
+    const doctorId = doctor.id.toString();
+    const patientId = patient.id.toString();
     
     if (userRole === 'patient' && userId !== patientId) {
       return res.status(403).json({ message: 'Not authorized to cancel this appointment' });
@@ -229,7 +238,7 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     
     // Check cancellation window (only for patients)
     if (userRole === 'patient') {
-      const cancellationWindowHours = appointment.doctor_id.cancellationWindowHours || 24;
+      const cancellationWindowHours = doctor.cancellationWindowHours || 24;
       const hoursUntilAppointment = moment(appointment.slotStart).diff(moment(), 'hours');
       
       if (hoursUntilAppointment < cancellationWindowHours) {
@@ -241,17 +250,16 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     }
     
     // Update appointment
-    appointment.status = 'cancelled';
-    appointment.cancelledBy = userRole;
-    appointment.cancellationReason = reason || 'No reason provided';
-    appointment.cancellationDate = new Date();
-    
-    await appointment.save();
+    const updatedAppointment = await Appointment.cancelAppointment(
+      id,
+      userRole,
+      reason || 'No reason provided'
+    );
     
     // Audit log
     await Audit.create({
       entity: 'appointment',
-      entity_id: appointment._id,
+      entity_id: id,
       action: 'cancelled',
       by: req.user.id,
       notes: `Cancelled by ${userRole}: ${reason || 'No reason'}`
@@ -260,12 +268,12 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     // Emit real-time update
     if (req.app.io) {
       req.app.io.to(`doctor:${doctorId}`).emit('appointment_cancelled', {
-        appointmentId: appointment._id,
+        appointmentId: id,
         cancelledBy: userRole
       });
       
       req.app.io.to(`patient:${patientId}`).emit('appointment_cancelled', {
-        appointmentId: appointment._id,
+        appointmentId: id,
         cancelledBy: userRole
       });
     }
@@ -273,10 +281,10 @@ router.put('/:id/cancel', verifyToken, authorize(['patient', 'doctor', 'admin'])
     res.json({
       message: 'Appointment cancelled successfully',
       appointment: {
-        id: appointment._id,
-        status: appointment.status,
-        cancelledBy: appointment.cancelledBy,
-        cancellationReason: appointment.cancellationReason
+        id: updatedAppointment.id,
+        status: updatedAppointment.status,
+        cancelledBy: updatedAppointment.cancelledBy,
+        cancellationReason: updatedAppointment.cancellationReason
       }
     });
   } catch (error) {
@@ -295,7 +303,7 @@ router.get('/', verifyToken, async (req, res) => {
     const userRole = req.user.role;
     const userId = req.user.associated_id?.toString();
     
-    let filter = {};
+    let appointments = [];
     
     // Apply filters based on user role
     if (userRole === 'patient') {
@@ -303,66 +311,76 @@ router.get('/', verifyToken, async (req, res) => {
       if (!patient) {
         return res.status(404).json({ message: 'Patient not found' });
       }
-      filter.patient_id = patient._id;
+      appointments = await Appointment.findByPatientId(patient.id);
     } else if (userRole === 'doctor') {
       const doctor = await Doctor.findById(userId);
       if (!doctor) {
         return res.status(404).json({ message: 'Doctor not found' });
       }
-      filter.doctor_id = doctor._id;
+      appointments = await Appointment.findByDoctorId(doctor.id);
+    } else if (userRole === 'admin') {
+      // Admin can see all
+      if (doctorId) {
+        appointments = await Appointment.findByDoctorId(doctorId);
+      } else if (patientId) {
+        appointments = await Appointment.findByPatientId(patientId);
+      } else {
+        appointments = await Appointment.findAll();
+      }
     }
     
-    // Admin or explicit filters
-    if (doctorId && (userRole === 'admin' || userRole === 'doctor')) {
-      filter.doctor_id = doctorId;
-    }
-    
-    if (patientId && (userRole === 'admin' || userRole === 'patient')) {
-      filter.patient_id = patientId;
-    }
-    
+    // Apply additional filters
     if (date) {
-      filter.slotStart = {
-        $gte: new Date(`${date}T00:00:00.000Z`),
-        $lt: new Date(`${date}T23:59:59.999Z`)
-      };
+      const startOfDay = new Date(`${date}T00:00:00.000Z`).toISOString();
+      const endOfDay = new Date(`${date}T23:59:59.999Z`).toISOString();
+      appointments = appointments.filter(apt => 
+        apt.slotStart >= startOfDay && apt.slotStart <= endOfDay
+      );
     }
     
     if (status) {
-      filter.status = status;
+      appointments = appointments.filter(apt => apt.status === status);
     }
     
-    const appointments = await Appointment.find(filter)
-      .populate('doctor_id', 'name specialty clinic_name email phone')
-      .populate('patient_id', 'name email phone')
-      .sort({ slotStart: 1 });
+    // Sort by slot start time
+    appointments.sort((a, b) => new Date(a.slotStart) - new Date(b.slotStart));
+    
+    // Fetch doctor and patient details for each appointment
+    const enrichedAppointments = await Promise.all(
+      appointments.map(async (apt) => {
+        const doctor = await Doctor.findById(apt.doctor_id);
+        const patient = await Patient.findById(apt.patient_id);
+        
+        return {
+          id: apt.id,
+          doctor: doctor ? {
+            id: doctor.id,
+            name: doctor.name,
+            specialty: doctor.specialty,
+            clinic: doctor.clinic_name,
+            email: doctor.email,
+            phone: doctor.phone
+          } : null,
+          patient: patient ? {
+            id: patient.id,
+            name: patient.name,
+            email: patient.email,
+            phone: patient.phone
+          } : null,
+          slotStart: apt.slotStart,
+          slotEnd: apt.slotEnd,
+          status: apt.status,
+          cancelledBy: apt.cancelledBy,
+          cancellationReason: apt.cancellationReason,
+          notes: apt.notes,
+          createdAt: apt.createdAt
+        };
+      })
+    );
     
     res.json({
-      count: appointments.length,
-      appointments: appointments.map(apt => ({
-        id: apt._id,
-        doctor: {
-          id: apt.doctor_id._id,
-          name: apt.doctor_id.name,
-          specialty: apt.doctor_id.specialty,
-          clinic: apt.doctor_id.clinic_name,
-          email: apt.doctor_id.email,
-          phone: apt.doctor_id.phone
-        },
-        patient: {
-          id: apt.patient_id._id,
-          name: apt.patient_id.name,
-          email: apt.patient_id.email,
-          phone: apt.patient_id.phone
-        },
-        slotStart: apt.slotStart,
-        slotEnd: apt.slotEnd,
-        status: apt.status,
-        cancelledBy: apt.cancelledBy,
-        cancellationReason: apt.cancellationReason,
-        notes: apt.notes,
-        createdAt: apt.createdAt
-      }))
+      count: enrichedAppointments.length,
+      appointments: enrichedAppointments
     });
   } catch (error) {
     console.error('Get appointments error:', error);
@@ -384,23 +402,22 @@ router.post('/admin/:id/force-cancel', verifyToken, authorize(['admin']), async 
       return res.status(404).json({ message: 'Appointment not found' });
     }
     
-    appointment.status = 'cancelled';
-    appointment.cancelledBy = 'admin';
-    appointment.cancellationReason = reason || 'Admin override';
-    appointment.cancellationDate = new Date();
-    
-    await appointment.save();
+    const updatedAppointment = await Appointment.cancelAppointment(
+      id,
+      'admin',
+      reason || 'Admin override'
+    );
     
     // Audit log
     await Audit.create({
       entity: 'appointment',
-      entity_id: appointment._id,
+      entity_id: id,
       action: 'force_cancelled',
       by: req.user.id,
       notes: `Force cancelled: ${reason || 'No reason'}`
     });
     
-    res.json({ message: 'Appointment force cancelled', appointment });
+    res.json({ message: 'Appointment force cancelled', appointment: updatedAppointment });
   } catch (error) {
     console.error('Force cancel error:', error);
     res.status(500).json({ message: 'Server error', error: error.message });

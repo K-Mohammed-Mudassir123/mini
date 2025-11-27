@@ -43,7 +43,7 @@ const AppointmentsList = ({ userRole, userId }) => {
       setLoading(true);
       const token = localStorage.getItem('token');
       
-      const response = await axios.get('/appointments', {
+      const response = await axios.get('/api/appointments', {
         headers: { Authorization: `Bearer ${token}` }
       });
       
@@ -67,7 +67,7 @@ const AppointmentsList = ({ userRole, userId }) => {
       const token = localStorage.getItem('token');
       
       await axios.put(
-        `/appointments/${cancelModal.id}/cancel`,
+        `/api/appointments/${cancelModal.id}/cancel`,
         { reason: cancelReason },
         {
           headers: { Authorization: `Bearer ${token}` }
@@ -129,7 +129,7 @@ const AppointmentsList = ({ userRole, userId }) => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto bg-white p-6 rounded-lg shadow-md">
+    <div className="max-w-6xl mx-auto bg-white p-6 rounded-lg shadow-md pb-24">
       <h2 className="text-2xl font-bold text-gray-800 mb-6">
         My Appointments
       </h2>

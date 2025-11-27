@@ -8,14 +8,14 @@ const AdminQueue = () => {
   const [actionLoading, setActionLoading] = useState(null);
 
   useEffect(() => {
-    fetchPendingDoctors();
+    fetchPendingVerifications();
   }, []);
 
-  const fetchPendingDoctors = async () => {
+  const fetchPendingVerifications = async () => {
     try {
       setLoading(true);
       const token = localStorage.getItem('token');
-      const response = await axios.get('/admin/queue', {
+      const response = await axios.get('/api/admin/queue', {
         headers: { Authorization: `Bearer ${token}` }
       });
       setDoctors(response.data);
@@ -31,7 +31,7 @@ const AdminQueue = () => {
     try {
       const token = localStorage.getItem('token');
       await axios.post(
-        '/admin/approve',
+        '/api/admin/approve',
         { doctorId, approve, reason },
         { headers: { Authorization: `Bearer ${token}` } }
       );

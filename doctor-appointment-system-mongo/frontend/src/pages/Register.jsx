@@ -97,7 +97,7 @@ const Register = ({ onLogin }) => {
 
       console.log('Submitting registration:', submitData);
       
-      const response = await axios.post('/auth/register', submitData);
+      const response = await axios.post('/api/auth/register', submitData);
       
       console.log('Registration successful:', response.data);
       
@@ -105,7 +105,7 @@ const Register = ({ onLogin }) => {
       
       // Redirect based on role
       if (response.data.user.role === 'doctor') {
-        navigate('/profile');
+        navigate('/doctor-home');
       } else {
         navigate('/doctors');
       }

@@ -12,7 +12,12 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import DoctorAvailabilityManager from './pages/DoctorAvailabilityManager';
 import AppointmentsList from './pages/AppointmentsList';
+import AppointmentHistory from './pages/AppointmentHistory';
 import QRScanner from './pages/QRScanner';
+import DoctorHome from './pages/DoctorHome';
+import DoctorAppointmentGrid from './pages/DoctorAppointmentGrid';
+import BottomNav from './components/BottomNav';
+import DoctorBottomNav from './components/DoctorBottomNav';
 
 // Set base URL for axios
 axios.defaults.baseURL = import.meta.env.VITE_API_URL;
@@ -26,7 +31,7 @@ function App() {
     const token = localStorage.getItem('token');
     if (token) {
       // Verify token and get user data
-      axios.get('/auth/profile', {
+      axios.get('/api/auth/profile', {
         headers: { Authorization: `Bearer ${token}` }
       })
       .then(response => {
@@ -77,16 +82,11 @@ function App() {
         <div className="space-x-4">
           {user ? (
             <>
-              <Link to="/doctors" className="hover:underline">Doctors</Link>
+              {user.role === 'patient' && (
+                <Link to="/doctors" className="hover:underline">Doctors</Link>
+              )}
               {user.role === 'patient' && (
                 <Link to="/qr-scanner" className="hover:underline">Scan QR Code</Link>
-              )}
-              {user.role === 'doctor' && (
-                <>
-                  <Link to="/profile" className="hover:underline">Profile</Link>
-                  <Link to="/availability" className="hover:underline">Availability</Link>
-                  <Link to="/appointments" className="hover:underline">Appointments</Link>
-                </>
               )}
               {user.role === 'patient' && (
                 <Link to="/appointments" className="hover:underline">My Appointments</Link>
@@ -127,6 +127,11 @@ function App() {
             } />
             <Route path="/login" element={<Login onLogin={handleLogin} />} />
             <Route path="/register" element={<Register onLogin={handleLogin} />} />
+            <Route path="/doctor-home" element={
+              <ProtectedRoute allowedRoles={['doctor']}>
+                <DoctorHome />
+              </ProtectedRoute>
+            } />
             <Route path="/doctors" element={
               <ProtectedRoute>
                 <DoctorList />
@@ -144,7 +149,19 @@ function App() {
             } />
             <Route path="/appointments" element={
               <ProtectedRoute allowedRoles={['doctor', 'patient']}>
-                <AppointmentsList 
+                {user?.role === 'doctor' ? (
+                  <DoctorAppointmentGrid />
+                ) : (
+                  <AppointmentsList 
+                    userRole={user?.role} 
+                    userId={user?.associated_id} 
+                  />
+                )}
+              </ProtectedRoute>
+            } />
+            <Route path="/history" element={
+              <ProtectedRoute allowedRoles={['patient', 'doctor']}>
+                <AppointmentHistory 
                   userRole={user?.role} 
                   userId={user?.associated_id} 
                 />
@@ -172,6 +189,9 @@ function App() {
             } />
           </Routes>
         </main>
+        {/* Show bottom navigation based on user role */}
+        {user && user.role === 'patient' && <BottomNav />}
+        {user && user.role === 'doctor' && <DoctorBottomNav />}
       </div>
     </Router>
   );

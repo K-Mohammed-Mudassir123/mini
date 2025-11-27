@@ -1,7 +1,7 @@
 const express = require('express');
-const Doctor = require('../models/Doctor');
-const Appointment = require('../models/Appointment');
-const Audit = require('../models/Audit');
+const Doctor = require('../models/firestore/Doctor');
+const Appointment = require('../models/firestore/Appointment');
+const Audit = require('../models/firestore/Audit');
 const { verifyToken, authorize } = require('../middleware/auth');
 const { generateSlots, isSlotWithinAvailability, hasOverlap, countAppointmentsOnDate } = require('../utils/slotGenerator');
 
@@ -36,27 +36,21 @@ router.post('/:doctorId/availability', verifyToken, authorize(['doctor', 'admin'
           return res.status(400).json({ message: 'startTime and endTime required' });
         }
       }
-      doctor.availability = availability;
     }
     
-    if (maxDailyAppointments !== undefined) {
-      doctor.maxDailyAppointments = maxDailyAppointments;
-    }
+    // Prepare update object
+    const updateData = {};
+    if (availability) updateData.availability = availability;
+    if (maxDailyAppointments !== undefined) updateData.maxDailyAppointments = maxDailyAppointments;
+    if (usesOnlineBooking !== undefined) updateData.usesOnlineBooking = usesOnlineBooking;
+    if (cancellationWindowHours !== undefined) updateData.cancellationWindowHours = cancellationWindowHours;
     
-    if (usesOnlineBooking !== undefined) {
-      doctor.usesOnlineBooking = usesOnlineBooking;
-    }
-    
-    if (cancellationWindowHours !== undefined) {
-      doctor.cancellationWindowHours = cancellationWindowHours;
-    }
-    
-    await doctor.save();
+    const updatedDoctor = await Doctor.updateById(doctorId, updateData);
     
     // Audit log
     await Audit.create({
       entity: 'doctor',
-      entity_id: doctor._id,
+      entity_id: doctorId,
       action: 'availability_updated',
       by: req.user.id,
       notes: 'Updated availability settings'
@@ -66,19 +60,19 @@ router.post('/:doctorId/availability', verifyToken, authorize(['doctor', 'admin'
     if (req.app.io) {
       req.app.io.to(`doctor:${doctorId}`).emit('availability_updated', {
         doctorId,
-        availability: doctor.availability
+        availability: updatedDoctor.availability
       });
     }
     
     res.json({
       message: 'Availability updated successfully',
       doctor: {
-        id: doctor._id,
-        name: doctor.name,
-        availability: doctor.availability,
-        maxDailyAppointments: doctor.maxDailyAppointments,
-        usesOnlineBooking: doctor.usesOnlineBooking,
-        cancellationWindowHours: doctor.cancellationWindowHours
+        id: updatedDoctor.id,
+        name: updatedDoctor.name,
+        availability: updatedDoctor.availability,
+        maxDailyAppointments: updatedDoctor.maxDailyAppointments,
+        usesOnlineBooking: updatedDoctor.usesOnlineBooking,
+        cancellationWindowHours: updatedDoctor.cancellationWindowHours
       }
     });
   } catch (error) {
@@ -115,18 +109,18 @@ router.post('/:doctorId/availability/exception', verifyToken, authorize(['doctor
     }
     
     // Remove existing exception for this date if any
-    doctor.exceptions = doctor.exceptions || [];
-    doctor.exceptions = doctor.exceptions.filter(e => e.date !== date);
+    let exceptions = doctor.exceptions || [];
+    exceptions = exceptions.filter(e => e.date !== date);
     
     // Add new exception
-    doctor.exceptions.push({ date, type, startTime, endTime });
+    exceptions.push({ date, type, startTime, endTime });
     
-    await doctor.save();
+    const updatedDoctor = await Doctor.updateById(doctorId, { exceptions });
     
     // Audit log
     await Audit.create({
       entity: 'doctor',
-      entity_id: doctor._id,
+      entity_id: doctorId,
       action: 'exception_added',
       by: req.user.id,
       notes: `Added ${type} exception for ${date}`
@@ -169,13 +163,13 @@ router.delete('/:doctorId/availability/exception/:date', verifyToken, authorize(
       return res.status(403).json({ message: 'Not authorized' });
     }
     
-    doctor.exceptions = doctor.exceptions.filter(e => e.date !== date);
-    await doctor.save();
+    const exceptions = (doctor.exceptions || []).filter(e => e.date !== date);
+    await Doctor.updateById(doctorId, { exceptions });
     
     // Audit log
     await Audit.create({
       entity: 'doctor',
-      entity_id: doctor._id,
+      entity_id: doctorId,
       action: 'exception_removed',
       by: req.user.id,
       notes: `Removed exception for ${date}`
@@ -216,14 +210,19 @@ router.get('/:doctorId/availability', async (req, res) => {
     }
     
     // Get existing confirmed/pending appointments for this doctor on this date
-    const existingAppointments = await Appointment.find({
-      doctor_id: doctorId,
-      status: { $in: ['pending', 'confirmed'] },
-      slotStart: {
-        $gte: new Date(`${date}T00:00:00.000Z`),
-        $lt: new Date(`${date}T23:59:59.999Z`)
-      }
-    });
+    const startOfDay = new Date(`${date}T00:00:00.000Z`).toISOString();
+    const endOfDay = new Date(`${date}T23:59:59.999Z`).toISOString();
+    
+    const allAppointments = await Appointment.findByDoctorAndDateRange(
+      doctorId,
+      startOfDay,
+      endOfDay
+    );
+    
+    // Filter to only active appointments
+    const existingAppointments = allAppointments.filter(apt => 
+      apt.status === 'pending' || apt.status === 'confirmed'
+    );
     
     // Generate slots
     const slots = generateSlots(doctor, date, existingAppointments);

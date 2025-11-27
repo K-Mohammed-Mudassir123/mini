@@ -1,6 +1,6 @@
 const express = require('express');
-const Doctor = require('../models/Doctor');
-const Audit = require('../models/Audit');
+const Doctor = require('../models/firestore/Doctor');
+const Audit = require('../models/firestore/Audit');
 const { verifyToken, authorize } = require('../middleware/auth');
 
 const router = express.Router();
@@ -8,9 +8,7 @@ const router = express.Router();
 // Get pending verifications (admin only)
 router.get('/queue', verifyToken, authorize(['admin']), async (req, res) => {
   try {
-    const pendingDoctors = await Doctor.find({
-      verification_status: { $in: ['pending', 'manual_review'] }
-    });
+    const pendingDoctors = await Doctor.findPendingVerification();
     
     res.json(pendingDoctors);
   } catch (error) {
@@ -36,16 +34,16 @@ router.post('/approve', verifyToken, authorize(['admin']), async (req, res) => {
     }
     
     // Update verification status
-    doctor.verification_status = approve ? 'verified' : 'rejected';
-    doctor.verified_by = req.user.id;
-    doctor.verified_at = new Date();
-    
-    await doctor.save();
+    const updatedDoctor = await Doctor.updateById(doctorId, {
+      verification_status: approve ? 'verified' : 'rejected',
+      verified_by: req.user.id,
+      verified_at: new Date().toISOString()
+    });
     
     // Log audit
     await Audit.create({
       entity: 'doctor',
-      entity_id: doctor._id,
+      entity_id: doctorId,
       action: approve ? 'verification_approved' : 'verification_rejected',
       by: req.user.id,
       notes: reason || (approve ? 'Approved by admin' : 'Rejected by admin')
@@ -54,9 +52,9 @@ router.post('/approve', verifyToken, authorize(['admin']), async (req, res) => {
     res.json({
       message: `Doctor ${approve ? 'approved' : 'rejected'} successfully`,
       doctor: {
-        id: doctor._id,
-        name: doctor.name,
-        verification_status: doctor.verification_status
+        id: updatedDoctor.id,
+        name: updatedDoctor.name,
+        verification_status: updatedDoctor.verification_status
       }
     });
   } catch (error) {

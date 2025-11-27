@@ -14,19 +14,16 @@ const DoctorSignup = () => {
   };
 
   const handleUpload = async () => {
-    if (!licenseFile) {
-      setUploadStatus('Please select a file first');
-      return;
-    }
-
+    if (!licenseFile) return;
+    
     setLoading(true);
     setUploadStatus('');
-
+    
     try {
       // Get doctor ID from token or user context
       // In a real app, you would get this from the authenticated user context
       const token = localStorage.getItem('token');
-      const userResponse = await axios.get('/auth/profile', {
+      const userResponse = await axios.get('/api/auth/profile', {
         headers: { Authorization: `Bearer ${token}` }
       });
       
@@ -38,7 +35,7 @@ const DoctorSignup = () => {
 
       // Upload license
       const response = await axios.post(
-        `/doctors/upload/${doctorId}/license`,
+        `/api/doctors/upload/${doctorId}/license`,
         formData,
         {
           headers: {

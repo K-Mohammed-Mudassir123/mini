@@ -4,8 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const { RateLimiterMemory } = require('rate-limiter-flexible');
 
-const Doctor = require('../models/Doctor');
-const Audit = require('../models/Audit');
+const Doctor = require('../models/firestore/Doctor');
+const Audit = require('../models/firestore/Audit');
 const { verifyToken, authorize } = require('../middleware/auth');
 
 const router = express.Router();
@@ -77,19 +77,18 @@ router.post('/upload/:doctorId/license',
       }
       
       // Update doctor with file path
-      doctor.license_file_path = `/uploads/doctors/${doctorId}/${req.file.filename}`;
-      
-      // Run verification logic (stub)
       const verificationResult = await runVerification(doctor, req.file.path);
-      doctor.verification_status = verificationResult.status;
-      doctor.verification_score = verificationResult.score;
       
-      await doctor.save();
+      const updatedDoctor = await Doctor.updateById(doctorId, {
+        license_file_path: `/uploads/doctors/${doctorId}/${req.file.filename}`,
+        verification_status: verificationResult.status,
+        verification_score: verificationResult.score
+      });
       
       // Log audit
       await Audit.create({
         entity: 'doctor',
-        entity_id: doctor._id,
+        entity_id: doctorId,
         action: 'license_upload',
         by: req.user.id,
         notes: `License uploaded and verification status set to ${verificationResult.status}`
@@ -98,10 +97,10 @@ router.post('/upload/:doctorId/license',
       res.json({
         message: 'License uploaded successfully',
         doctor: {
-          id: doctor._id,
-          name: doctor.name,
-          verification_status: doctor.verification_status,
-          verification_score: doctor.verification_score
+          id: updatedDoctor.id,
+          name: updatedDoctor.name,
+          verification_status: updatedDoctor.verification_status,
+          verification_score: updatedDoctor.verification_score
         }
       });
     } catch (error) {
@@ -115,14 +114,19 @@ router.post('/upload/:doctorId/license',
 router.get('/', async (req, res) => {
   try {
     const { verified } = req.query;
-    let filter = {};
+    let doctors;
     
     if (verified === 'true') {
-      filter.verification_status = 'verified';
+      doctors = await Doctor.findVerified();
+    } else {
+      doctors = await Doctor.findAll();
     }
     
-    const doctors = await Doctor.find(filter)
-      .select('-license_file_path -gov_id_file_path');
+    // Remove sensitive fields
+    doctors = doctors.map(doc => {
+      const { license_file_path, gov_id_file_path, ...rest } = doc;
+      return rest;
+    });
     
     res.json(doctors);
   } catch (error) {
@@ -134,14 +138,16 @@ router.get('/', async (req, res) => {
 // Get doctor by ID
 router.get('/:id', async (req, res) => {
   try {
-    const doctor = await Doctor.findById(req.params.id)
-      .select('-license_file_path -gov_id_file_path');
+    const doctor = await Doctor.findById(req.params.id);
     
     if (!doctor) {
       return res.status(404).json({ message: 'Doctor not found' });
     }
     
-    res.json(doctor);
+    // Remove sensitive fields
+    const { license_file_path, gov_id_file_path, ...doctorData } = doctor;
+    
+    res.json(doctorData);
   } catch (error) {
     console.error('Get doctor error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -151,12 +157,9 @@ router.get('/:id', async (req, res) => {
 // Stub verification function
 const runVerification = async (doctor, filePath) => {
   // Check for duplicate license number
-  const existingDoctor = await Doctor.findOne({
-    license_number: doctor.license_number,
-    _id: { $ne: doctor._id }
-  });
+  const existingDoctor = await Doctor.findByLicenseNumber(doctor.license_number);
   
-  if (existingDoctor) {
+  if (existingDoctor && existingDoctor.id !== doctor.id) {
     return {
       status: 'manual_review',
       score: 50,

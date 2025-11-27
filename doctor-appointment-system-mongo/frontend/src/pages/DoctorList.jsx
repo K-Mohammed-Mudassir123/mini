@@ -30,7 +30,8 @@ const DoctorList = () => {
   const fetchDoctors = async () => {
     try {
       setLoading(true);
-      const response = await axios.get('/doctors?verified=true');
+      // Fetch all doctors (not just verified ones)
+      const response = await axios.get('/api/doctors');
       setDoctors(response.data);
       setFilteredDoctors(response.data);
     } catch (err) {
@@ -59,8 +60,8 @@ const DoctorList = () => {
   }
 
   return (
-    <div className="max-w-4xl mx-auto bg-white p-8 rounded-lg shadow-md mt-10">
-      <h2 className="text-2xl font-bold text-center text-blue-600 mb-6">Verified Doctors</h2>
+    <div className="max-w-4xl mx-auto p-8 pb-24">
+      <h2 className="text-2xl font-bold text-center text-blue-600 mb-6">Available Doctors</h2>
       
       <div className="mb-6">
         <div className="relative">
@@ -94,33 +95,65 @@ const DoctorList = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filteredDoctors.map((doctor) => (
-            <div key={doctor._id} className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow">
-              <div className="flex justify-between items-start">
-                <div>
-                  <h3 className="text-xl font-semibold text-gray-800">{doctor.name}</h3>
-                  <p className="text-blue-600 font-medium">{doctor.specialty}</p>
-                  <p className="text-gray-600 mt-1">{doctor.clinic_name}</p>
+          {filteredDoctors.map((doctor) => {
+            const isVerified = doctor.verification_status === 'verified';
+            const isPending = doctor.verification_status === 'pending' || doctor.verification_status === 'manual_review';
+            
+            return (
+              <div key={doctor.id || doctor._id} className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-lg transition-shadow">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <h3 className="text-xl font-semibold text-gray-800">{doctor.name}</h3>
+                    <p className="text-blue-600 font-medium">{doctor.specialty}</p>
+                    <p className="text-gray-600 mt-1">{doctor.clinic_name}</p>
+                  </div>
+                  {isVerified ? (
+                    <span className="bg-green-100 text-green-800 text-xs font-semibold px-2.5 py-0.5 rounded flex items-center">
+                      <svg className="w-3 h-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                      </svg>
+                      Verified
+                    </span>
+                  ) : isPending ? (
+                    <span className="bg-yellow-100 text-yellow-800 text-xs font-semibold px-2.5 py-0.5 rounded">
+                      Pending Verification
+                    </span>
+                  ) : (
+                    <span className="bg-red-100 text-red-800 text-xs font-semibold px-2.5 py-0.5 rounded">
+                      {doctor.verification_status}
+                    </span>
+                  )}
                 </div>
-                <span className="bg-green-100 text-green-800 text-xs font-semibold px-2.5 py-0.5 rounded">
-                  Verified
-                </span>
-              </div>
-              
-              <div className="mt-4 flex justify-between items-center">
-                <div>
-                  <p className="text-sm text-gray-600">License: {doctor.license_number}</p>
-                  <p className="text-sm text-gray-600">Country: {doctor.license_country}</p>
+                
+                {doctor.bio && (
+                  <p className="text-sm text-gray-600 mt-3 line-clamp-2">{doctor.bio}</p>
+                )}
+                
+                <div className="mt-4 flex justify-between items-center">
+                  <div>
+                    <p className="text-sm text-gray-600">Experience: {doctor.experience_years || 0} years</p>
+                    <p className="text-sm text-gray-600">License: {doctor.license_number}</p>
+                  </div>
+                  {isVerified ? (
+                    <Link
+                      to={`/appointments/book/${doctor.id || doctor._id}`}
+                      className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      Book Appointment
+                    </Link>
+                  ) : (
+                    <button
+                      disabled
+                      className="bg-gray-300 text-gray-600 px-4 py-2 rounded cursor-not-allowed"
+                      title="Doctor verification pending"
+                    >
+                      Verification Pending
+                    </button>
+                  )}
                 </div>
-                <Link
-                  to={`/appointments/book/${doctor._id}`}
-                  className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  Book Appointment
-                </Link>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

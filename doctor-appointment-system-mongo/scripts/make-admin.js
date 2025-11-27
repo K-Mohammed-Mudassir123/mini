@@ -1,8 +1,6 @@
-const mongoose = require('mongoose');
 require('dotenv').config({ path: '../backend/.env' });
-
-// Import User model
-const User = require('../backend/models/User');
+const { initializeFirebase } = require('../backend/config/firebase');
+const User = require('../backend/models/firestore/User');
 
 // Get email from command line arguments
 const email = process.argv[2];
@@ -12,17 +10,15 @@ if (!email) {
   process.exit(1);
 }
 
-// Connect to MongoDB
-mongoose.connect(process.env.MONGODB_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-})
-.then(async () => {
-  console.log('Connected to MongoDB');
-  
+// Initialize Firebase and make admin
+(async () => {
   try {
+    // Initialize Firebase
+    initializeFirebase();
+    console.log('Connected to Firebase');
+    
     // Find user by email
-    const user = await User.findOne({ email });
+    const user = await User.findByEmail(email);
     
     if (!user) {
       console.error(`User with email ${email} not found`);
@@ -30,8 +26,7 @@ mongoose.connect(process.env.MONGODB_URI, {
     }
     
     // Update user role to admin
-    user.role = 'admin';
-    await user.save();
+    await User.updateById(user.id, { role: 'admin' });
     
     console.log(`User ${email} has been granted admin privileges`);
     process.exit(0);
@@ -39,8 +34,4 @@ mongoose.connect(process.env.MONGODB_URI, {
     console.error('Error updating user role:', error);
     process.exit(1);
   }
-})
-.catch((error) => {
-  console.error('MongoDB connection error:', error);
-  process.exit(1);
-});
+})();

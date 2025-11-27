@@ -25,14 +25,14 @@ const Login = ({ onLogin }) => {
     setError('');
     
     try {
-      const response = await axios.post('/auth/login', formData);
+      const response = await axios.post('/api/auth/login', formData);
       onLogin(response.data.token, response.data.user);
       
       // Redirect based on role
       if (response.data.user.role === 'admin') {
         navigate('/admin/queue');
       } else if (response.data.user.role === 'doctor') {
-        navigate('/profile');
+        navigate('/doctor-home');
       } else {
         navigate('/doctors');
       }
