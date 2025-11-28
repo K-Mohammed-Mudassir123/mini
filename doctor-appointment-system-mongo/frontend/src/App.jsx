@@ -20,7 +20,12 @@ import BottomNav from './components/BottomNav';
 import DoctorBottomNav from './components/DoctorBottomNav';
 
 // Set base URL for axios
-// axios.defaults.baseURL = import.meta.env.VITE_API_URL;
+
+const apiUrl = import.meta.env.VITE_API_URL;
+if (apiUrl) {
+  // Remove /api suffix if present to avoid double /api in requests
+  axios.defaults.baseURL = apiUrl.endsWith('/api') ? apiUrl.slice(0, -4) : apiUrl;
+}
 
 function App() {
   const [user, setUser] = useState(null);
