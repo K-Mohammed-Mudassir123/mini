@@ -1,0 +1,14 @@
+{
+    "name": "doctor-appointment-system-root",
+    "version": "1.0.0",
+    "description": "Root package to run both backend and frontend",
+    "scripts": {
+        "start": "concurrently \"npm run start:backend\" \"npm run start:frontend\"",
+        "start:backend": "cd doctor-appointment-system-mongo/backend && npm run dev",
+        "start:frontend": "cd doctor-appointment-system-mongo/frontend && npm run dev",
+        "install:all": "npm install && cd doctor-appointment-system-mongo/backend && npm install && cd ../frontend && npm install"
+    },
+    "dependencies": {
+        "concurrently": "^8.2.2"
+    }
+}

@@ -20,7 +20,7 @@ import BottomNav from './components/BottomNav';
 import DoctorBottomNav from './components/DoctorBottomNav';
 
 // Set base URL for axios
-axios.defaults.baseURL = import.meta.env.VITE_API_URL;
+// axios.defaults.baseURL = import.meta.env.VITE_API_URL;
 
 function App() {
   const [user, setUser] = useState(null);
@@ -34,14 +34,14 @@ function App() {
       axios.get('/api/auth/profile', {
         headers: { Authorization: `Bearer ${token}` }
       })
-      .then(response => {
-        setUser(response.data.user);
-        setLoading(false);
-      })
-      .catch(() => {
-        localStorage.removeItem('token');
-        setLoading(false);
-      });
+        .then(response => {
+          setUser(response.data.user);
+          setLoading(false);
+        })
+        .catch(() => {
+          localStorage.removeItem('token');
+          setLoading(false);
+        });
     } else {
       setLoading(false);
     }
@@ -62,15 +62,15 @@ function App() {
   // Protected route component
   const ProtectedRoute = ({ children, allowedRoles }) => {
     if (loading) return <div>Loading...</div>;
-    
+
     if (!user) {
       return <Navigate to="/login" replace />;
     }
-    
+
     if (allowedRoles && !allowedRoles.includes(user.role)) {
       return <Navigate to="/" replace />;
     }
-    
+
     return children;
   };
 
@@ -152,18 +152,18 @@ function App() {
                 {user?.role === 'doctor' ? (
                   <DoctorAppointmentGrid />
                 ) : (
-                  <AppointmentsList 
-                    userRole={user?.role} 
-                    userId={user?.associated_id} 
+                  <AppointmentsList
+                    userRole={user?.role}
+                    userId={user?.associated_id}
                   />
                 )}
               </ProtectedRoute>
             } />
             <Route path="/history" element={
               <ProtectedRoute allowedRoles={['patient', 'doctor']}>
-                <AppointmentHistory 
-                  userRole={user?.role} 
-                  userId={user?.associated_id} 
+                <AppointmentHistory
+                  userRole={user?.role}
+                  userId={user?.associated_id}
                 />
               </ProtectedRoute>
             } />
